@@ -96,6 +96,16 @@ select{min-height:44px}
 .moves{height:150px}
 }
 @media(max-width:760px) and (max-height:700px){.home{margin-top:0}.card{padding:14px}}
+.topr{display:flex;align-items:center;gap:10px}.iconbtn{padding:7px 12px;font-size:14px}.homecfg{margin:18px 0 0}
+.modal{position:fixed;inset:0;background:#000b;display:grid;place-items:center;z-index:20;padding:16px}
+.modal-box{background:var(--panel);border:1px solid #374151;border-radius:16px;padding:18px;width:min(420px,100%);max-height:90vh;max-height:90dvh;overflow:auto;box-shadow:0 12px 35px #0008}
+.modal-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}.modal-head h2{margin:0;font-size:21px}
+.modal h3{margin:16px 0 8px;font-size:15px;color:var(--gold);text-transform:uppercase;letter-spacing:.06em}
+.check{display:flex;align-items:center;gap:10px;margin:6px 0 12px;font-size:16px;cursor:pointer}
+.check input{width:22px;height:22px;accent-color:var(--gold)}
+input[type=range]{width:100%;accent-color:var(--gold);margin:4px 0 8px;height:28px}
+.testgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:6px}
+.testgrid button{padding:10px 8px;font-size:14px}
 </style>
 </head>
 <body>
@@ -107,9 +117,10 @@ select{min-height:44px}
    <button class="card" id="goFree"><span class="card-title">Jogar sozinho</span><span class="card-desc">Jogue pelos dois lados e monte qualquer posição: mova, adicione ou remova peças como quiser.</span></button>
    <button class="card disabled" id="goBot" disabled><span class="tag">Em manutenção</span><span class="card-title">Jogar contra o bot</span><span class="card-desc">Enfrente o Stockfish. Este modo está sendo ajustado e volta em breve.</span></button>
   </div>
+  <p class="homecfg"><button id="cfgHome" class="iconbtn">⚙ Configurações</button></p>
  </div>
  <div id="game" class="hidden">
- <div class="top"><h1>♟ Echo Chess</h1><span id="engineState" class="small">Carregando motor…</span></div>
+ <div class="top"><h1>♟ Echo Chess</h1><div class="topr"><span id="engineState" class="small">Carregando motor…</span><button id="cfgGame" class="iconbtn">⚙ Configurações</button></div></div>
  <p class="sub" id="sub">Jogue contra um motor de xadrez forte, direto no navegador.</p>
  <div class="layout">
   <section class="panel">
@@ -154,7 +165,23 @@ select{min-height:44px}
  </div>
 </div>
 </main>
-<div id="ver">v1.6.2</div>
+<div id="settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
+ <div class="modal-box">
+  <div class="modal-head"><h2 id="cfgTitle">⚙ Configurações</h2><button id="cfgClose" aria-label="Fechar">✕</button></div>
+  <h3>Som</h3>
+  <label class="check"><input type="checkbox" id="sndOn"> Sons ligados</label>
+  <div class="row"><label for="sndVol">Volume</label><span id="sndVolTxt" class="small">70%</span></div>
+  <input type="range" id="sndVol" min="0" max="100" step="5">
+  <div class="row"><label for="sndTheme">Estilo do som</label><select id="sndTheme"><option value="madeira">Madeira (clássico)</option><option value="suave">Suave</option><option value="digital">Digital</option></select></div>
+  <p class="small">Toque para ouvir:</p>
+  <div class="testgrid" id="sndTests">
+   <button data-snd="move">Jogada</button><button data-snd="capture">Captura</button>
+   <button data-snd="check">Xeque</button><button data-snd="mate">Xeque-mate</button>
+   <button data-snd="draw">Empate</button>
+  </div>
+ </div>
+</div>
+<div id="ver">v1.7.0</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script>
 (() => {
@@ -163,6 +190,59 @@ select{min-height:44px}
  let game=new Chess(), selected=null, legal=[], flipped=false, thinking=false, engine=null, engineReady=false, engineName="", searching=false, aborting=false, multi={}, player="w", lastMove=null, useFallback=false;
  let mode="bot", tool="play", addPiece={color:"w",type:"q"}, freeLog=[], logStart="w", snaps=[], botToken=0;
  const files="abcdefgh";
+ /* ---------- sons (sintetizados, sem arquivos externos) ---------- */
+ const SFX=(()=>{
+  const cfg={on:true,vol:.7,theme:"madeira"};
+  try{Object.assign(cfg,JSON.parse(localStorage.getItem("echochess.som")||"{}"))}catch(e){}
+  let ctx=null,master=null;
+  function save(){try{localStorage.setItem("echochess.som",JSON.stringify(cfg))}catch(e){}}
+  function ensure(){
+   try{
+    if(!ctx){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;ctx=new AC();master=ctx.createGain();master.connect(ctx.destination)}
+    if(ctx.state==="suspended")ctx.resume();
+    master.gain.value=Math.max(0,Math.min(1,cfg.vol))*.8;
+    return ctx}catch(e){return null}}
+  function tone(f,t,d,type,g,f2){
+   const o=ctx.createOscillator(),a=ctx.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
+   if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);
+   a.gain.setValueAtTime(.0001,t);a.gain.exponentialRampToValueAtTime(g,t+.006);a.gain.exponentialRampToValueAtTime(.0001,t+d);
+   o.connect(a);a.connect(master);o.start(t);o.stop(t+d+.03)}
+  function noise(t,d,g,fc){
+   const n=Math.max(1,Math.floor(ctx.sampleRate*d)),buf=ctx.createBuffer(1,n,ctx.sampleRate),ch=buf.getChannelData(0);
+   for(let i=0;i<n;i++)ch[i]=(Math.random()*2-1)*(1-i/n);
+   const src=ctx.createBufferSource();src.buffer=buf;
+   const f=ctx.createBiquadFilter();f.type="lowpass";f.frequency.value=fc;
+   const a=ctx.createGain();a.gain.value=g;src.connect(f);f.connect(a);a.connect(master);src.start(t)}
+  const themes={
+   madeira:{
+    move(t){noise(t,.05,.6,1100);tone(190,t,.1,"sine",.7,90)},
+    capture(t){noise(t,.08,.9,1800);tone(150,t,.14,"sine",.9,65);noise(t+.07,.05,.5,1400);tone(120,t+.07,.1,"sine",.5,60)},
+    check(t){this.move(t);tone(880,t+.1,.35,"sine",.3);tone(1320,t+.1,.25,"sine",.12)},
+    mate(t){this.capture(t);tone(196,t+.15,1.6,"sine",.55);tone(98,t+.15,1.8,"sine",.6);tone(392,t+.15,1.2,"triangle",.15)},
+    draw(t){tone(440,t,.4,"triangle",.35);tone(392,t+.22,.6,"triangle",.35)}},
+   suave:{
+    move(t){tone(520,t,.09,"sine",.35,480)},
+    capture(t){tone(420,t,.1,"sine",.4,300);tone(300,t+.08,.12,"sine",.35,220)},
+    check(t){tone(660,t,.12,"sine",.35);tone(880,t+.12,.22,"sine",.35)},
+    mate(t){[523,440,349].forEach((f,i)=>tone(f,t+i*.18,.5,"sine",.35));tone(262,t+.54,1,"sine",.4)},
+    draw(t){tone(440,t,.3,"sine",.3);tone(440,t+.32,.45,"sine",.3,415)}},
+   digital:{
+    move(t){tone(900,t,.05,"square",.12)},
+    capture(t){tone(300,t,.09,"sawtooth",.2,150);tone(600,t+.02,.05,"square",.1)},
+    check(t){[1000,1300,1000].forEach((f,i)=>tone(f,t+i*.09,.07,"square",.14))},
+    mate(t){[784,659,523,392].forEach((f,i)=>tone(f,t+i*.14,.12,"square",.15));tone(196,t+.56,.6,"sawtooth",.2,98)},
+    draw(t){tone(600,t,.12,"triangle",.3);tone(600,t+.16,.12,"triangle",.3);tone(450,t+.32,.25,"triangle",.3)}}
+  };
+  function play(name){
+   if(!cfg.on||!ensure())return;
+   const th=themes[cfg.theme]||themes.madeira;
+   if(th[name])try{th[name](ctx.currentTime+.01)}catch(e){}}
+  return{cfg,save,play,unlock:ensure};
+ })();
+ function moveSfx(m){
+  if(!m)return;let n="move";
+  if(game.in_checkmate())n="mate";else if(game.game_over())n="draw";else if(game.in_check())n="check";else if(m.captured)n="capture";
+  SFX.play(n)}
  const toolHints={play:"Jogue pelos dois lados, respeitando as regras do xadrez.",move:"Toque em uma peça e depois em qualquer casa para movê-la (sem regras).",add:"Escolha uma peça abaixo e toque em uma casa para colocá-la.",remove:"Toque em uma peça para removê-la."};
  function squareName(r,c){return files[c]+(8-r)}
  function setStatus(s){$("status").textContent=s}
@@ -224,7 +304,7 @@ select{min-height:44px}
    const move=legal.find(m=>m.to===sq);
    if(move){
     const made=game.move({from:selected,to:sq,promotion:askPromotion(move)});
-    if(made){lastMove=made;selected=null;legal=[];render();updateStatus();if(!game.game_over())maybeBot();return}
+    if(made){lastMove=made;selected=null;legal=[];render();updateStatus();moveSfx(made);if(!game.game_over())maybeBot();return}
    }
   }
   const piece=game.get(sq);
@@ -244,11 +324,12 @@ select{min-height:44px}
   const fen=[parts[0],turn||parts[1],c||"-","-","0","1"].join(" ");
   if(!game.load(fen))game.load(parts.join(" "));
  }
- function freeEdit(fn){
+ function freeEdit(fn,snd){
   if(fn()===false){render();return}
   normalize();
   lastMove=null;selected=null;legal=[];freeLog=[];logStart=game.turn();
   snap();render();updateStatus();
+  if(snd)SFX.play(snd);
  }
  function moveFree(a,b){
   const p=game.get(a);if(!p||a===b)return false;
@@ -269,7 +350,7 @@ select{min-height:44px}
     const move=legal.find(m=>m.to===sq);
     if(move){
      const made=game.move({from:selected,to:sq,promotion:askPromotion(move)});
-     if(made){freeLog.push(made.san);lastMove=made;selected=null;legal=[];snap();render();updateStatus();return}
+     if(made){freeLog.push(made.san);lastMove=made;selected=null;legal=[];snap();render();updateStatus();moveSfx(made);return}
     }
    }
    const p=game.get(sq);
@@ -278,12 +359,12 @@ select{min-height:44px}
    render();return;
   }
   if(tool==="move"){
-   if(selected){const from=selected;selected=null;if(sq===from){render();return}freeEdit(()=>moveFree(from,sq));return}
+   if(selected){const from=selected;selected=null;if(sq===from){render();return}freeEdit(()=>moveFree(from,sq),"move");return}
    if(game.get(sq))selected=sq;
    render();return;
   }
-  if(tool==="add"){freeEdit(()=>placePiece(sq));return}
-  if(tool==="remove"){if(game.get(sq))freeEdit(()=>{game.remove(sq)});return}
+  if(tool==="add"){freeEdit(()=>placePiece(sq),"move");return}
+  if(tool==="remove"){if(game.get(sq))freeEdit(()=>{game.remove(sq)},"capture");return}
  }
  function freeStart(){
   game.reset();freeLog=[];logStart="w";lastMove=null;selected=null;legal=[];snaps=[];snap();
@@ -402,7 +483,7 @@ select{min-height:44px}
      let move=null;
      if(uci&&uci!=="(none)")move=game.move({from:uci.slice(0,2),to:uci.slice(2,4),promotion:uci[4]||"q"});
      if(!move){const m=fallbackMove();if(m)move=game.move({from:m.from,to:m.to,promotion:m.promotion||"q"})}
-     if(move){lastMove=move;selected=null;legal=[];render();updateStatus()}
+     if(move){lastMove=move;selected=null;legal=[];render();updateStatus();moveSfx(move)}
      setHint("Sua vez.")}
    };
    w.postMessage("uci");
@@ -411,7 +492,7 @@ select{min-height:44px}
  function maybeBot(){
   if(mode!=="bot"||!engineReady||aborting||thinking||game.game_over()||game.turn()===player)return;
   thinking=true;setStatus("O bot está pensando…");setHint("O bot ("+(useFallback||!engine?"motor simples":engineName)+") está analisando a posição.");
-  if(useFallback||!engine){const tk=botToken;setTimeout(()=>{if(tk!==botToken||mode!=="bot")return;const m=fallbackMove();thinking=false;if(m){const mv=game.move({from:m.from,to:m.to,promotion:m.promotion||"q"});if(mv){lastMove=mv;render();updateStatus()}}setHint("Sua vez.")},300);return}
+  if(useFallback||!engine){const tk=botToken;setTimeout(()=>{if(tk!==botToken||mode!=="bot")return;const m=fallbackMove();thinking=false;if(m){const mv=game.move({from:m.from,to:m.to,promotion:m.promotion||"q"});if(mv){lastMove=mv;render();updateStatus();moveSfx(mv)}}setHint("Sua vez.")},300);return}
   const lvl=Number($("level").value),movetime=Number($("time").value);
   engine.postMessage("setoption name Skill Level value "+lvl);
   engine.postMessage("setoption name Hash value 32");
@@ -462,6 +543,23 @@ select{min-height:44px}
   lastMove=null;selected=null;legal=[];freeLog=[];logStart=game.turn();snap();render();updateStatus();
  };
  $("clearBoard").onclick=()=>freeEdit(()=>{game.load("8/8/8/8/8/8/8/8 w - - 0 1")});
+ /* ---------- configurações ---------- */
+ function cfgSync(){
+  $("sndOn").checked=SFX.cfg.on;$("sndVol").value=Math.round(SFX.cfg.vol*100);$("sndVolTxt").textContent=Math.round(SFX.cfg.vol*100)+"%";
+  $("sndTheme").value=SFX.cfg.theme;
+  $("sndVol").disabled=$("sndTheme").disabled=!SFX.cfg.on;
+  document.querySelectorAll("[data-snd]").forEach(b=>b.disabled=!SFX.cfg.on)}
+ function openCfg(){cfgSync();$("settings").classList.remove("hidden");SFX.unlock()}
+ function closeCfg(){$("settings").classList.add("hidden")}
+ $("cfgGame").onclick=openCfg;$("cfgHome").onclick=openCfg;$("cfgClose").onclick=closeCfg;
+ $("settings").addEventListener("click",e=>{if(e.target===$("settings"))closeCfg()});
+ document.addEventListener("keydown",e=>{if(e.key==="Escape")closeCfg()});
+ $("sndOn").onchange=()=>{SFX.cfg.on=$("sndOn").checked;SFX.save();cfgSync();SFX.play("move")};
+ $("sndVol").oninput=()=>{SFX.cfg.vol=Number($("sndVol").value)/100;$("sndVolTxt").textContent=$("sndVol").value+"%"};
+ $("sndVol").onchange=()=>{SFX.save();SFX.play("move")};
+ $("sndTheme").onchange=()=>{SFX.cfg.theme=$("sndTheme").value;SFX.save();SFX.play("move")};
+ document.querySelectorAll("[data-snd]").forEach(b=>b.addEventListener("click",()=>SFX.play(b.dataset.snd)));
+ ["click","touchend"].forEach(ev=>document.addEventListener(ev,()=>SFX.unlock(),{passive:true}));
 
  const BOT_MANUTENCAO=false; /* mude para false quando o modo contra o bot estiver pronto */
  let engineStarted=false;
